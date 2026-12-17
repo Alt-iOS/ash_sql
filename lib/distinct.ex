@@ -34,108 +34,118 @@ defmodule AshSql.Distinct do
         )
         |> case do
           {:ok, distinct_query} ->
-            on =
-              Enum.reduce(Ash.Resource.Info.primary_key(resource), nil, fn key, dynamic ->
-                if dynamic do
-                  Ecto.Query.dynamic(
-                    [row, distinct],
-                    ^dynamic and field(row, ^key) == field(distinct, ^key)
-                  )
-                else
-                  Ecto.Query.dynamic([row, distinct], field(row, ^key) == field(distinct, ^key))
-                end
-              end)
-
-            joined_query_source =
-              Enum.reduce(
-                [
-                  :join,
-                  :order_by,
-                  :group_by,
-                  :having,
-                  :distinct,
-                  :select,
-                  :combinations,
-                  :with_ctes,
-                  :limit,
-                  :offset,
-                  :lock,
-                  :preload,
-                  :update,
-                  :where
-                ],
-                query,
-                &Ecto.Query.exclude(&2, &1)
-              )
-              |> Map.update!(:__ash_bindings__, fn ash_bindings ->
-                Map.update!(
-                  ash_bindings,
-                  :bindings,
-                  &Map.filter(&1, fn {_binding, %{type: type}} -> type == :root end)
-                )
-              end)
-
-            {calculations_require_rewrite, aggregates_require_rewrite, distinct_query} =
-              AshSql.Query.rewrite_nested_selects(distinct_query)
-
-            joined_query =
-              from(row in joined_query_source,
-                join: distinct in subquery(distinct_query),
-                on: ^on
-              )
-
-            from([row, distinct] in joined_query,
-              select: distinct
-            )
-            |> AshSql.Bindings.default_bindings(resource, query.__ash_bindings__.sql_behaviour)
-            |> AshSql.Sort.apply_sort(query.__ash_bindings__[:sort], resource)
-            |> case do
-              {:ok, joined_query} ->
-                {:ok,
-                 Map.update!(
-                   joined_query,
-                   :__ash_bindings__,
-                   fn ash_bindings ->
-                     ash_bindings
-                     |> Map.put(:__order__?, query.__ash_bindings__[:__order__?] || false)
-                     |> Map.put(
-                       :select_calculations,
-                       query.__ash_bindings__[:select_calculations]
-                     )
-                     |> Map.put(
-                       :select,
-                       query.__ash_bindings__[:select]
-                     )
-                     |> Map.update(
-                       :calculations_require_rewrite,
-                       calculations_require_rewrite,
-                       fn current_calculations_require_rewrite ->
-                         Map.merge(
-                           current_calculations_require_rewrite,
-                           calculations_require_rewrite
-                         )
-                       end
-                     )
-                     |> Map.update(
-                       :aggregates_require_rewrite,
-                       aggregates_require_rewrite,
-                       fn current_aggregates_require_rewrite ->
-                         Map.merge(
-                           current_aggregates_require_rewrite,
-                           aggregates_require_rewrite
-                         )
-                       end
-                     )
-                   end
-                 )}
-
-              {:error, error} ->
-                {:error, error}
-            end
+            join_distinct(query, distinct_query, resource)
 
           {:error, error} ->
             {:error, error}
         end
+    end
+  end
+
+  @doc """
+  Moves the `DISTINCT ON` of a query into a subquery its rows are joined to, so
+  what is added to the query afterwards applies to the distinct rows.
+  """
+  def wrap(query, resource), do: join_distinct(query, query, resource)
+
+  defp join_distinct(query, distinct_query, resource) do
+    on =
+      Enum.reduce(Ash.Resource.Info.primary_key(resource), nil, fn key, dynamic ->
+        if dynamic do
+          Ecto.Query.dynamic(
+            [row, distinct],
+            ^dynamic and field(row, ^key) == field(distinct, ^key)
+          )
+        else
+          Ecto.Query.dynamic([row, distinct], field(row, ^key) == field(distinct, ^key))
+        end
+      end)
+
+    joined_query_source =
+      Enum.reduce(
+        [
+          :join,
+          :order_by,
+          :group_by,
+          :having,
+          :distinct,
+          :select,
+          :combinations,
+          :with_ctes,
+          :limit,
+          :offset,
+          :lock,
+          :preload,
+          :update,
+          :where
+        ],
+        query,
+        &Ecto.Query.exclude(&2, &1)
+      )
+      |> Map.update!(:__ash_bindings__, fn ash_bindings ->
+        Map.update!(
+          ash_bindings,
+          :bindings,
+          &Map.filter(&1, fn {_binding, %{type: type}} -> type == :root end)
+        )
+      end)
+
+    {calculations_require_rewrite, aggregates_require_rewrite, distinct_query} =
+      AshSql.Query.rewrite_nested_selects(distinct_query)
+
+    joined_query =
+      from(row in joined_query_source,
+        join: distinct in subquery(distinct_query),
+        on: ^on
+      )
+
+    from([row, distinct] in joined_query,
+      select: distinct
+    )
+    |> AshSql.Bindings.default_bindings(resource, query.__ash_bindings__.sql_behaviour)
+    |> AshSql.Sort.apply_sort(query.__ash_bindings__[:sort], resource)
+    |> case do
+      {:ok, joined_query} ->
+        {:ok,
+         Map.update!(
+           joined_query,
+           :__ash_bindings__,
+           fn ash_bindings ->
+             ash_bindings
+             |> Map.put(:__order__?, query.__ash_bindings__[:__order__?] || false)
+             |> Map.put(
+               :select_calculations,
+               query.__ash_bindings__[:select_calculations]
+             )
+             |> Map.put(
+               :select,
+               query.__ash_bindings__[:select]
+             )
+             |> Map.update(
+               :calculations_require_rewrite,
+               calculations_require_rewrite,
+               fn current_calculations_require_rewrite ->
+                 Map.merge(
+                   current_calculations_require_rewrite,
+                   calculations_require_rewrite
+                 )
+               end
+             )
+             |> Map.update(
+               :aggregates_require_rewrite,
+               aggregates_require_rewrite,
+               fn current_aggregates_require_rewrite ->
+                 Map.merge(
+                   current_aggregates_require_rewrite,
+                   aggregates_require_rewrite
+                 )
+               end
+             )
+           end
+         )}
+
+      {:error, error} ->
+        {:error, error}
     end
   end
 
