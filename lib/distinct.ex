@@ -258,6 +258,13 @@ defmodule AshSql.Distinct do
           }
       end
 
+    {:ok, query} =
+      AshSql.Join.join_all_relationships(
+        query,
+        %Ash.Filter{resource: resource, expression: ref},
+        left_only?: true
+      )
+
     {dynamic, acc} = AshSql.Expr.dynamic_expr(query, ref, query.__ash_bindings__)
 
     result =
