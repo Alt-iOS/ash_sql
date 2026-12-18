@@ -346,6 +346,51 @@ defmodule AshSql.QueryTest do
     end
   end
 
+  describe "singleton in operator compilation" do
+    test "compiles a single-element non-nil in predicate as equality" do
+      id = Ash.UUID.generate()
+      query = from(post in "posts") |> AshSql.Bindings.default_bindings(Post, SqlImplementation)
+
+      ref = %Ash.Query.Ref{
+        attribute: Ash.Resource.Info.attribute(Post, :id),
+        relationship_path: []
+      }
+
+      for right <- [[id], MapSet.new([id])] do
+        {dynamic, _acc} =
+          AshSql.Expr.dynamic_expr(
+            query,
+            %Ash.Query.Operator.In{left: ref, right: right},
+            query.__ash_bindings__
+          )
+
+        assert %{wheres: [%{expr: {:==, _, _}}]} = from(p in query, where: ^dynamic)
+      end
+    end
+
+    test "keeps multi-element and nil in predicates as in" do
+      id1 = Ash.UUID.generate()
+      id2 = Ash.UUID.generate()
+      query = from(post in "posts") |> AshSql.Bindings.default_bindings(Post, SqlImplementation)
+
+      ref = %Ash.Query.Ref{
+        attribute: Ash.Resource.Info.attribute(Post, :id),
+        relationship_path: []
+      }
+
+      for right <- [[id1, id2], MapSet.new([id1, id2]), [nil], []] do
+        {dynamic, _acc} =
+          AshSql.Expr.dynamic_expr(
+            query,
+            %Ash.Query.Operator.In{left: ref, right: right},
+            query.__ash_bindings__
+          )
+
+        assert %{wheres: [%{expr: {:in, _, _}}]} = from(p in query, where: ^dynamic)
+      end
+    end
+  end
+
   defp distinct_query(query, distinct, sort) do
     query =
       query

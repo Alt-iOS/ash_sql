@@ -1910,6 +1910,14 @@ defmodule AshSql.Expr do
          acc,
          type
        ) do
+    {mod, operator, right} =
+      with Ash.Query.Operator.In <- mod,
+           {:ok, one} <- singleton_in_value(right) do
+        {Ash.Query.Operator.Eq, :==, one}
+      else
+        _ -> {mod, operator, right}
+      end
+
     {types, type, [left_tree, right_tree]} = determine_types(bindings, mod, [left, right], type)
 
     {[left_type, right_type], type} =
@@ -3428,6 +3436,16 @@ defmodule AshSql.Expr do
   defp range_operand(query, operand, type, bindings, embedded?, acc) do
     maybe_type_expr(query, operand, set_location(bindings, :sub_expr), embedded?, acc, type)
   end
+
+  defp singleton_in_value(%MapSet{} = set) do
+    if MapSet.size(set) == 1, do: singleton_in_value(MapSet.to_list(set)), else: :error
+  end
+
+  defp singleton_in_value([one]) when not is_nil(one) and not is_list(one) do
+    if Ash.Expr.expr?(one), do: :error, else: {:ok, one}
+  end
+
+  defp singleton_in_value(_), do: :error
 
   defp extract_list_value(value) when is_list(value), do: {:ok, value}
   defp extract_list_value(%MapSet{} = value), do: {:ok, value}
